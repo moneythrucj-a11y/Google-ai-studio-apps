@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">LocalForge</string>
+    <string name="app_tagline">Open-source on-device AI agent harness</string>
+    <string name="nav_agent">Agent</string>
+    <string name="nav_models">Models</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_settings">Settings</string>
+    <string name="cd_app_logo">LocalForge icon</string>
+    <string name="cd_send_prompt">Send prompt to local agent</string>
+    <string name="cd_stop_generation">Stop generation</string>
+    <string name="cd_new_session">Start new agent session</string>
+    <string name="cd_session_history">Open session history</string>
+    <string name="cd_import_model">Import local .litertlm model file</string>
+    <string name="cd_download_model">Download model file from Hugging Face</string>
+    <string name="cd_cancel_download">Cancel model download</string>
+    <string name="cd_delete_model">Delete downloaded model</string>
+    <string name="cd_load_model">Load model into local runtime</string>
+    <string name="cd_unload_model">Unload active model</string>
+    <string name="cd_create_tool">Create custom tool</string>
+    <string name="cd_test_tool">Test tool in sandbox runner</string>
+    <string name="cd_delete_tool">Delete custom tool</string>
+    <string name="cd_toggle_tool">Toggle tool enabled state</string>
+    <string name="cd_copy_text">Copy to clipboard</string>
+    <string name="cd_share_logs">Share execution logs</string>
+    <string name="cd_clear_search">Clear search query</string>
+    <string name="cd_hub_hero">Developer workstation connecting Hugging Face weights to local agent tools</string>
+    <string name="cd_empty_agent">Local AI agent core ready for tool calling</string>
+    <string name="cd_tool_blueprint">Technical blueprint of interconnected tool-calling nodes</string>
+    <string name="cd_refresh_hub">Refresh Hugging Face models</string>
+    <string name="cd_close">Close</string>
+</resources>
