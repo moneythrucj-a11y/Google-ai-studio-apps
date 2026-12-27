@@ -24,6 +24,14 @@ enum class CloudProvider(
   val pricingNote: String,
   val requiresKey: Boolean = true,
 ) {
+  GEMINI_FIREBASE(
+    displayName = "Gemini (Firebase AI)",
+    baseUrl = "",
+    defaultModel = GeminiAiClient.DEFAULT_MODEL,
+    suggestedModels = GeminiAiClient.SUPPORTED_MODELS,
+    pricingNote = "Built-in Gemini via Firebase AI Logic — no API key needed. Auto-failover to gemini-3.5-flash-lite.",
+    requiresKey = false,
+  ),
   OPENROUTER(
     displayName = "OpenRouter Free",
     baseUrl = "https://openrouter.ai/api/v1",
@@ -134,6 +142,9 @@ class CloudInferenceClient(
     topP: Double,
   ): Result<CloudTurnResult> = withContext(Dispatchers.IO) {
     runCatching {
+      if (provider == CloudProvider.GEMINI_FIREBASE) {
+        error("Gemini (Firebase AI) routes through Firebase.ai, not OpenAI-compatible HTTP.")
+      }
       val cleanBase = resolveBaseUrl(provider, baseUrl)
       require(cleanBase.startsWith("https://")) {
         "Cloud endpoint must use https:// for secure API key transport."
@@ -223,6 +234,13 @@ class CloudInferenceClient(
     apiKey: String,
   ): CloudConnectionResult = withContext(Dispatchers.IO) {
     val startMs = System.currentTimeMillis()
+    if (provider == CloudProvider.GEMINI_FIREBASE) {
+      return@withContext CloudConnectionResult(
+        ok = false,
+        latencyMs = 0L,
+        message = "Gemini (Firebase AI) uses Firebase AI Logic rather than OpenAI-compatible endpoints.",
+      )
+    }
     val cleanBase = resolveBaseUrl(provider, baseUrl)
     if (!cleanBase.startsWith("https://")) {
       return@withContext CloudConnectionResult(

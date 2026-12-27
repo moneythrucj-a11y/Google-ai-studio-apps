@@ -8,6 +8,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.StatFs
 import android.util.Base64
+import com.example.data.local.AgentChatDao
 import com.example.data.local.CustomToolEntity
 import com.example.data.local.LocalNoteDao
 import com.example.data.local.LocalNoteEntity
@@ -116,7 +117,7 @@ class BuiltInTools {
         ),
         sampleArgsJson = """{"value":2.6,"from_unit":"gb","to_unit":"mib"}""",
       ),
-    ) + WritingResearchTools.DEFINITIONS
+    ) + WritingResearchTools.DEFINITIONS + AgentCapabilitiesTools.DEFINITIONS
   }
 }
 
@@ -125,6 +126,7 @@ class ToolExecutor(
   private val toolRegistryDao: ToolRegistryDao,
   private val toolLogDao: ToolLogDao,
   private val noteDao: LocalNoteDao,
+  private val agentChatDao: AgentChatDao,
 ) {
   private val httpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
@@ -206,6 +208,12 @@ class ToolExecutor(
         "unit_converter" -> runUnitConverter(argsObj)
         "web_research" -> WritingResearchTools.runWebResearch(httpClient, argsObj)
         "story_writer_tool" -> WritingResearchTools.runStoryWriterTool(noteDao, argsObj)
+        "memory_recall" -> AgentCapabilitiesTools.runMemoryRecall(noteDao, agentChatDao, argsObj)
+        "document_analyzer" -> AgentCapabilitiesTools.runDocumentAnalyzer(noteDao, argsObj)
+        "code_utility" -> AgentCapabilitiesTools.runCodeUtility(argsObj)
+        "web_extract" -> AgentCapabilitiesTools.runWebExtract(httpClient, argsObj)
+        "clipboard_tool" -> AgentCapabilitiesTools.runClipboardTool(context, argsObj)
+        "device_action" -> AgentCapabilitiesTools.runDeviceAction(context, argsObj)
         else -> {
           val custom = toolRegistryDao.getCustomTools().find { it.name == toolName }
             ?: throw IllegalArgumentException("Unknown tool '$toolName'")
@@ -220,10 +228,15 @@ class ToolExecutor(
         ToolExecutionResult(toolName, true, json, durationMs)
       },
       onFailure = { error ->
-        val errJson = JSONObject()
-          .put("error", error.message ?: "Tool execution failed")
-          .toString(2)
-        ToolExecutionResult(toolName, false, errJson, durationMs)
+        val errObj = JSONObject().put("error", error.message ?: "Tool execution failed")
+        val def = BuiltInTools.ALL.find { it.name == toolName }
+        if (def != null && def.parameters.isNotEmpty()) {
+          val required = JSONArray()
+          def.parameters.filter { it.required }.forEach { required.put("${it.name} (${it.type})") }
+          if (required.length() > 0) errObj.put("required_parameters", required)
+          errObj.put("sample_args", def.sampleArgsJson)
+        }
+        ToolExecutionResult(toolName, false, errObj.toString(2), durationMs)
       }
     )
 

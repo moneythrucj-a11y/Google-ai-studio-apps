@@ -1,6 +1,14 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
@@ -29,7 +37,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -41,7 +52,11 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
@@ -73,6 +88,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -83,22 +99,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.hf.Formatters
 import com.example.data.local.ChatMessageEntity
+import com.example.engine.AgentPlan
 import com.example.engine.ExecutionMode
 import com.example.engine.RuntimePhase
 import com.example.engine.ToolJsonCodec
 import com.example.engine.ToolTraceStep
+import com.example.ui.components.AttachedImagesStrip
 import com.example.ui.components.BundledArtwork
 import com.example.ui.components.CodeBlockCard
+import com.example.ui.components.ExecutionPlanCard
 import com.example.ui.components.RuntimeStatusBadge
 import com.example.ui.components.StatusPill
+import com.example.ui.components.rememberAgentTtsController
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.viewmodel.AgentViewModel
 
 private val STARTER_PROMPTS = listOf(
-  "Research 1920s deep sea diving bells on Wikipedia, then generate a Save the Cat beat sheet for a thriller set aboard one.",
-  "Find evocative sensory words for rain and neon via datamuse, then format a dramatic INT. ALLEYWAY screenplay opening.",
-  "Search Open Library for classic dystopian sci-fi novels and save a Story Bible research dossier comparing their themes.",
-  "Inspect my device RAM, storage, battery, and current UTC timestamp as a concise summary.",
+  "Inspect my device RAM, storage, battery, and UTC time, then remember this baseline in memory.",
+  "Search my saved notes and past agent sessions for any ongoing projects and extract action items.",
+  "Research 1920s deep sea diving bells on Wikipedia, then generate a Save the Cat beat sheet for a thriller.",
+  "Convert this CSV to JSON and analyze stats:\nname,role,priority\nPlanner,Reasoning,high\nVision,Multimodal,high\nMemory,Recall,medium",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,14 +137,53 @@ fun AgentScreen(
   val runtimeStatus by viewModel.runtimeStatus.collectAsStateWithLifecycle()
   val liveState by viewModel.liveState.collectAsStateWithLifecycle()
   val settings by viewModel.settings.collectAsStateWithLifecycle()
+  val pendingImages by viewModel.pendingImages.collectAsStateWithLifecycle()
+  val planningEnabled by viewModel.planningEnabled.collectAsStateWithLifecycle()
+  val autoMemoryEnabled by viewModel.autoMemoryEnabled.collectAsStateWithLifecycle()
   val clipboard = LocalClipboardManager.current
+  val context = LocalContext.current
+  val ttsController = rememberAgentTtsController()
 
   var inputText by remember { mutableStateOf("") }
   var showHistorySheet by remember { mutableStateOf(false) }
   var showModelPicker by remember { mutableStateOf(false) }
 
+  val shareText: (String, String) -> Unit = remember(context) {
+    { subject, body ->
+      val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, body)
+      }
+      runCatching {
+        context.startActivity(Intent.createChooser(sendIntent, subject))
+      }
+    }
+  }
+
+  val photoPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    if (uri != null) {
+      viewModel.addAttachedImage(uri)
+    }
+  }
+
+  val speechLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult(),
+  ) { result ->
+    if (result.resultCode == Activity.RESULT_OK) {
+      val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        ?.firstOrNull()
+        ?.trim()
+      if (!spoken.isNullOrBlank()) {
+        inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
+      }
+    }
+  }
+
   val listState = rememberLazyListState()
-  LaunchedEffect(messages.size, liveState.isRunning, liveState.activeTraces.size) {
+  LaunchedEffect(messages.size, liveState.isRunning, liveState.activeTraces.size, liveState.activePlan != null) {
     val total = messages.size + if (liveState.isRunning) 1 else 0
     if (total > 0) {
       listState.animateScrollToItem(total - 1)
@@ -355,12 +414,12 @@ fun AgentScreen(
             ExecutionMode.CLOUD_ONLY -> if (settings.isCloudConfigured()) {
               "${settings.cloudProvider.displayName} • ${settings.cloudModelId}"
             } else {
-              "Cloud API • add free key in Settings"
+              "Cloud API • configure provider in Settings"
             }
             ExecutionMode.HYBRID -> when {
-              runtimeStatus.phase == RuntimePhase.READY -> "Hybrid • Local (${runtimeStatus.backend}) → Cloud"
-              settings.isCloudConfigured() -> "Hybrid • Cloud (${settings.cloudProvider.displayName})"
-              else -> "Hybrid • add local model or cloud key"
+              runtimeStatus.phase == RuntimePhase.READY -> "Hybrid • Local (${runtimeStatus.backend}) → ${settings.cloudProvider.displayName}"
+              settings.isCloudConfigured() -> "Hybrid • ${settings.cloudProvider.displayName}"
+              else -> "Hybrid • add local model or cloud provider"
             }
           }
           Text(
@@ -372,6 +431,21 @@ fun AgentScreen(
           )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+          if (messages.isNotEmpty()) {
+            IconButton(
+              onClick = {
+                val transcript = viewModel.buildSessionTranscript()
+                if (transcript.isNotBlank()) shareText("LocalForge Agent Transcript", transcript)
+              },
+              modifier = Modifier.testTag("agent_share_session_button"),
+            ) {
+              Icon(
+                Icons.Default.Share,
+                contentDescription = stringResource(R.string.cd_share_session),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
           IconButton(
             onClick = { showHistorySheet = true },
             modifier = Modifier.testTag("agent_history_button"),
@@ -457,13 +531,13 @@ fun AgentScreen(
 
       Spacer(modifier = Modifier.height(6.dp))
 
-      // Hybrid Execution Mode Switcher
-      Row(
+      // Hybrid Execution Mode + Autonomous Capabilities Row
+      LazyRow(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        ExecutionMode.entries.forEach { mode ->
+        items(ExecutionMode.entries, key = { it.name }) { mode ->
           val selected = settings.executionMode == mode
           FilterChip(
             selected = selected,
@@ -489,13 +563,52 @@ fun AgentScreen(
             modifier = Modifier.testTag("agent_mode_${mode.name}"),
           )
         }
-        Spacer(modifier = Modifier.weight(1f))
+        item(key = "plan_mode_chip") {
+          FilterChip(
+            selected = planningEnabled,
+            onClick = { viewModel.togglePlanningMode() },
+            leadingIcon = {
+              Icon(
+                Icons.Default.AccountTree,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+              )
+            },
+            label = { Text("Plan", style = MaterialTheme.typography.labelSmall) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+              selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            ),
+            modifier = Modifier.testTag("agent_plan_mode_chip"),
+          )
+        }
+        item(key = "memory_mode_chip") {
+          FilterChip(
+            selected = autoMemoryEnabled,
+            onClick = { viewModel.toggleAutoMemory() },
+            leadingIcon = {
+              Icon(
+                Icons.Default.Psychology,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+              )
+            },
+            label = { Text("Memory", style = MaterialTheme.typography.labelSmall) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+              selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            ),
+            modifier = Modifier.testTag("agent_memory_mode_chip"),
+          )
+        }
         if (settings.executionMode != ExecutionMode.LOCAL_ONLY && !settings.isCloudConfigured()) {
-          TextButton(
-            onClick = onNavigateToSettings,
-            modifier = Modifier.testTag("agent_setup_cloud_button"),
-          ) {
-            Text("Add Key", style = MaterialTheme.typography.labelSmall)
+          item(key = "add_cloud_key") {
+            TextButton(
+              onClick = onNavigateToSettings,
+              modifier = Modifier.testTag("agent_setup_cloud_button"),
+            ) {
+              Text("Add Key", style = MaterialTheme.typography.labelSmall)
+            }
           }
         }
       }
@@ -629,6 +742,9 @@ fun AgentScreen(
             .fillMaxSize(),
         )
       } else {
+        val lastAssistantId = remember(messages) {
+          messages.lastOrNull { it.role == "assistant" }?.id
+        }
         LazyColumn(
           state = listState,
           modifier = Modifier
@@ -640,6 +756,11 @@ fun AgentScreen(
           items(messages, key = { it.id }) { msg ->
             ChatMessageBubble(
               message = msg,
+              isSpeaking = ttsController.speakingMessageId == msg.id,
+              canRegenerate = !liveState.isRunning && msg.id == lastAssistantId,
+              onToggleSpeak = { ttsController.speak(msg.id, msg.content) },
+              onRegenerate = { viewModel.regenerateLastResponse() },
+              onShare = { shareText("LocalForge Agent Response", msg.content) },
               onCopy = { clipboard.setText(AnnotatedString(msg.content)) },
             )
           }
@@ -649,6 +770,9 @@ fun AgentScreen(
                 statusHint = liveState.statusHint,
                 streamingText = liveState.streamingText,
                 traces = liveState.activeTraces,
+                activePlan = liveState.activePlan,
+                planError = liveState.planError,
+                isPlanning = liveState.isPlanning,
               )
             }
           }
@@ -656,37 +780,82 @@ fun AgentScreen(
       }
     }
 
-    // Prompt Composer
+    // Multimodal + Voice Prompt Composer
     Surface(
       modifier = Modifier.fillMaxWidth(),
       color = MaterialTheme.colorScheme.surfaceContainerLow,
       tonalElevation = 2.dp,
     ) {
-      Box(
+      Column(
         modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
       ) {
+        AttachedImagesStrip(
+          images = pendingImages,
+          onRemove = { viewModel.removeAttachedImage(it) },
+          modifier = Modifier.widthIn(max = 720.dp),
+        )
         Row(
           modifier = Modifier
             .widthIn(max = 720.dp)
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
           verticalAlignment = Alignment.Bottom,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+          IconButton(
+            onClick = {
+              photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+              )
+            },
+            enabled = !liveState.isRunning,
+            modifier = Modifier.testTag("agent_attach_image_button"),
+          ) {
+            Icon(
+              Icons.Default.AddPhotoAlternate,
+              contentDescription = stringResource(R.string.cd_attach_image),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          IconButton(
+            onClick = {
+              val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your prompt...")
+              }
+              try {
+                speechLauncher.launch(intent)
+              } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "Voice input not available on this device.", Toast.LENGTH_SHORT).show()
+              }
+            },
+            enabled = !liveState.isRunning,
+            modifier = Modifier.testTag("agent_voice_input_button"),
+          ) {
+            Icon(
+              Icons.Default.Mic,
+              contentDescription = stringResource(R.string.cd_voice_input),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
           OutlinedTextField(
             value = inputText,
             onValueChange = { inputText = it },
             placeholder = {
               Text(
                 when {
+                  pendingImages.isNotEmpty() -> "Ask about attached image(s)..."
+                  planningEnabled -> "Describe a goal to plan & execute..."
                   runtimeStatus.phase == RuntimePhase.READY && settings.executionMode != ExecutionMode.CLOUD_ONLY ->
-                    "Ask the local agent to reason & call tools..."
+                    "Ask local agent to reason & call tools..."
                   settings.isCloudConfigured() && settings.executionMode != ExecutionMode.LOCAL_ONLY ->
-                    "Ask ${settings.cloudProvider.displayName} to call local tools..."
-                  else -> "Load a local model or add a free cloud API key..."
+                    "Ask ${settings.cloudProvider.displayName}..."
+                  else -> "Load a model or configure Cloud..."
                 },
                 style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             },
             maxLines = 4,
@@ -708,7 +877,7 @@ fun AgentScreen(
               contentPadding = PaddingValues(0.dp),
               colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
               modifier = Modifier
-                .size(52.dp)
+                .size(50.dp)
                 .testTag("agent_stop_button"),
             ) {
               Icon(
@@ -723,11 +892,11 @@ fun AgentScreen(
                 inputText = ""
                 viewModel.sendPrompt(prompt)
               },
-              enabled = inputText.isNotBlank(),
+              enabled = inputText.isNotBlank() || pendingImages.isNotEmpty(),
               shape = CircleShape,
               contentPadding = PaddingValues(0.dp),
               modifier = Modifier
-                .size(52.dp)
+                .size(50.dp)
                 .testTag("agent_send_button"),
             ) {
               Icon(
@@ -793,7 +962,7 @@ private fun EmptyAgentState(
             ready ->
               "Connected to $cloudSummary. All tool calls still execute securely on your device."
             else ->
-              "Download an open-source .litertlm model from Hugging Face OR plug in a free OpenRouter / Groq API key to start immediately."
+              "Download an open-source .litertlm model from Hugging Face OR switch to Gemini (Firebase AI) in Settings with no API key required."
           },
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -865,6 +1034,11 @@ private fun EmptyAgentState(
 @Composable
 private fun ChatMessageBubble(
   message: ChatMessageEntity,
+  isSpeaking: Boolean,
+  canRegenerate: Boolean,
+  onToggleSpeak: () -> Unit,
+  onRegenerate: () -> Unit,
+  onShare: () -> Unit,
   onCopy: () -> Unit,
 ) {
   val isUser = message.role == "user"
@@ -912,32 +1086,62 @@ private fun ChatMessageBubble(
           },
         )
         if (!isUser) {
-          Spacer(modifier = Modifier.height(8.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            val meta = buildString {
-              if (!message.backend.isNullOrBlank()) append(message.backend)
-              if (message.durationMs > 0L) {
-                if (isNotEmpty()) append(" • ")
-                append(Formatters.formatDuration(message.durationMs))
-              }
-              if (message.tokensPerSec > 0.0) {
-                if (isNotEmpty()) append(" • ")
-                append(String.format("%.1f tok/s", message.tokensPerSec))
-              }
-              if (traces.isNotEmpty()) {
-                if (isNotEmpty()) append(" • ")
-                append("${traces.size} tool call${if (traces.size > 1) "s" else ""}")
-              }
+          Spacer(modifier = Modifier.height(6.dp))
+          val meta = buildString {
+            if (!message.backend.isNullOrBlank()) append(message.backend)
+            if (message.durationMs > 0L) {
+              if (isNotEmpty()) append(" • ")
+              append(Formatters.formatDuration(message.durationMs))
             }
+            if (message.tokensPerSec > 0.0) {
+              if (isNotEmpty()) append(" • ")
+              append(String.format("%.1f tok/s", message.tokensPerSec))
+            }
+            if (traces.isNotEmpty()) {
+              if (isNotEmpty()) append(" • ")
+              append("${traces.size} tool call${if (traces.size > 1) "s" else ""}")
+            }
+          }
+          if (meta.isNotBlank()) {
             Text(
               text = meta,
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+          ) {
+            IconButton(onClick = onToggleSpeak) {
+              Icon(
+                imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                contentDescription = stringResource(
+                  if (isSpeaking) R.string.cd_stop_speaking else R.string.cd_speak_message
+                ),
+                tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+            if (canRegenerate) {
+              IconButton(onClick = onRegenerate) {
+                Icon(
+                  Icons.Default.Refresh,
+                  contentDescription = stringResource(R.string.cd_regenerate),
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+            IconButton(onClick = onShare) {
+              Icon(
+                Icons.Default.Share,
+                contentDescription = stringResource(R.string.cd_share_message),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp),
+              )
+            }
             IconButton(onClick = onCopy) {
               Icon(
                 Icons.Default.ContentCopy,
@@ -958,6 +1162,9 @@ private fun LiveAgentBubble(
   statusHint: String,
   streamingText: String,
   traces: List<ToolTraceStep>,
+  activePlan: AgentPlan?,
+  planError: String?,
+  isPlanning: Boolean,
 ) {
   Card(
     shape = RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp),
@@ -981,6 +1188,14 @@ private fun LiveAgentBubble(
           text = statusHint.ifBlank { "Running..." },
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.primary,
+        )
+      }
+      if (activePlan != null || planError != null || isPlanning) {
+        Spacer(modifier = Modifier.height(10.dp))
+        ExecutionPlanCard(
+          plan = activePlan,
+          planError = planError,
+          isPlanning = isPlanning,
         )
       }
       if (traces.isNotEmpty()) {

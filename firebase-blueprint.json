@@ -1,0 +1,213 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile document isolated under /users/{userId}.",
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "description": "Optional display name from Google Sign-In (<= 120 chars)."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional private email address from Google Sign-In (<= 254 chars)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional avatar URL (<= 500 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["createdAt", "updatedAt"]
+    },
+    "AgentSession": {
+      "title": "AgentSession",
+      "description": "Synced agent conversation session metadata owned by a user.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Session title (1..120 chars)."
+        },
+        "modelId": {
+          "type": "string",
+          "description": "Optional last model identifier used in this session (<= 160 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["title", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Synced chat message inside a user's agent session.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Parent session document ID (1..128 chars)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant", "system"],
+          "description": "Message speaker role."
+        },
+        "content": {
+          "type": "string",
+          "description": "Message text content (<= 50000 chars)."
+        },
+        "traceJson": {
+          "type": "string",
+          "description": "Optional serialized tool trace array (<= 50000 chars)."
+        },
+        "tokensPerSec": {
+          "type": "number",
+          "description": "Optional generation speed (>= 0)."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Optional generation duration in milliseconds (>= 0)."
+        },
+        "modelName": {
+          "type": "string",
+          "description": "Optional model name that produced the message (<= 160 chars)."
+        },
+        "backend": {
+          "type": "string",
+          "description": "Optional execution backend label (<= 120 chars)."
+        },
+        "hasError": {
+          "type": "boolean",
+          "description": "Whether this message represents an inference error."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["sessionId", "role", "content", "hasError", "createdAt"]
+    },
+    "CloudNote": {
+      "title": "CloudNote",
+      "description": "Synced user research note or Story Bible entry.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Note title (1..200 chars)."
+        },
+        "content": {
+          "type": "string",
+          "description": "Note body text (<= 60000 chars)."
+        },
+        "tags": {
+          "type": "string",
+          "description": "Optional comma-separated tags (<= 500 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["title", "content", "createdAt", "updatedAt"]
+    },
+    "CloudCustomTool": {
+      "title": "CloudCustomTool",
+      "description": "Synced custom tool definition authored by the user.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "snake_case unique tool identifier (1..64 chars)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Tool description shown to the agent (1..500 chars)."
+        },
+        "category": {
+          "type": "string",
+          "description": "Tool category label (1..64 chars)."
+        },
+        "parametersJson": {
+          "type": "string",
+          "description": "Serialized parameter spec list (<= 16000 chars)."
+        },
+        "executionMode": {
+          "type": "string",
+          "enum": ["HTTP_GET", "HTTP_POST", "TEMPLATE"],
+          "description": "Tool execution backend."
+        },
+        "endpointUrl": {
+          "type": "string",
+          "description": "Optional HTTPS endpoint URL (<= 1000 chars)."
+        },
+        "outputTemplate": {
+          "type": "string",
+          "description": "Optional template output string (<= 8000 chars)."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the tool is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["name", "description", "category", "parametersJson", "executionMode", "enabled", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile document keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/AgentSession" },
+      "description": "User-scoped agent sessions."
+    },
+    "/users/{userId}/sessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a user-scoped agent session."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/CloudNote" },
+      "description": "User-scoped research notes and Story Bible entries."
+    },
+    "/users/{userId}/custom_tools/{toolId}": {
+      "schema": { "$ref": "#/entities/CloudCustomTool" },
+      "description": "User-scoped custom tool definitions."
+    }
+  }
+}

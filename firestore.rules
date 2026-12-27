@@ -1,0 +1,185 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Entity validation helpers
+    function isValidUserProfile(data) {
+      return (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120)) &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 254)) &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAgentSession(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             (!('modelId' in data) || data.modelId == null || (data.modelId is string && data.modelId.size() <= 160)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data, sessionId) {
+      return data.sessionId is string && data.sessionId == sessionId &&
+             data.role is string && data.role in ['user', 'assistant', 'system'] &&
+             data.content is string && data.content.size() <= 50000 &&
+             (!('traceJson' in data) || data.traceJson == null || (data.traceJson is string && data.traceJson.size() <= 50000)) &&
+             (!('tokensPerSec' in data) || data.tokensPerSec == null || (data.tokensPerSec is number && data.tokensPerSec >= 0)) &&
+             (!('durationMs' in data) || data.durationMs == null || (data.durationMs is int && data.durationMs >= 0)) &&
+             (!('modelName' in data) || data.modelName == null || (data.modelName is string && data.modelName.size() <= 160)) &&
+             (!('backend' in data) || data.backend == null || (data.backend is string && data.backend.size() <= 120)) &&
+             data.hasError is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCloudNote(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.content is string && data.content.size() <= 60000 &&
+             (!('tags' in data) || data.tags == null || (data.tags is string && data.tags.size() <= 500)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudCustomTool(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 64 && data.name.matches('^[a-z0-9_]+$') &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 500 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 64 &&
+             data.parametersJson is string && data.parametersJson.size() <= 16000 &&
+             data.executionMode is string && data.executionMode in ['HTTP_GET', 'HTTP_POST', 'TEMPLATE'] &&
+             (!('endpointUrl' in data) || data.endpointUrl == null || (data.endpointUrl is string && data.endpointUrl.size() <= 1000)) &&
+             (!('outputTemplate' in data) || data.outputTemplate == null || (data.outputTemplate is string && data.outputTemplate.size() <= 8000)) &&
+             data.enabled is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // /users/{userId}
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // /users/{userId}/sessions/{sessionId}
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll(['title', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['title', 'modelId', 'createdAt', 'updatedAt']) &&
+                         isValidAgentSession(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         isValidAgentSession(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'modelId', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+
+        // /users/{userId}/sessions/{sessionId}/messages/{messageId}
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(sessionId) && isValidId(messageId);
+          allow list: if isOwner(userId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(sessionId) &&
+                           isValidId(messageId) &&
+                           incoming().keys().hasAll(['sessionId', 'role', 'content', 'hasError', 'createdAt']) &&
+                           incoming().keys().hasOnly(['sessionId', 'role', 'content', 'traceJson', 'tokensPerSec', 'durationMs', 'modelName', 'backend', 'hasError', 'createdAt']) &&
+                           isValidChatMessage(incoming(), sessionId);
+
+          allow update: if isOwner(userId) &&
+                           isValidId(sessionId) &&
+                           isValidId(messageId) &&
+                           isValidChatMessage(incoming(), sessionId) &&
+                           incoming().sessionId == existing().sessionId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['content', 'traceJson', 'tokensPerSec', 'durationMs', 'modelName', 'backend', 'hasError']);
+
+          allow delete: if isOwner(userId) && isValidId(sessionId) && isValidId(messageId);
+        }
+      }
+
+      // /users/{userId}/notes/{noteId}
+      match /notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         incoming().keys().hasAll(['title', 'content', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['title', 'content', 'tags', 'createdAt', 'updatedAt']) &&
+                         isValidCloudNote(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         isValidCloudNote(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'tags', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(noteId);
+      }
+
+      // /users/{userId}/custom_tools/{toolId}
+      match /custom_tools/{toolId} {
+        allow get: if isOwner(userId) && isValidId(toolId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(toolId) &&
+                         incoming().keys().hasAll(['name', 'description', 'category', 'parametersJson', 'executionMode', 'enabled', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'description', 'category', 'parametersJson', 'executionMode', 'endpointUrl', 'outputTemplate', 'enabled', 'createdAt', 'updatedAt']) &&
+                         isValidCloudCustomTool(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(toolId) &&
+                         isValidCloudCustomTool(incoming()) &&
+                         incoming().name == existing().name &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['description', 'category', 'parametersJson', 'executionMode', 'endpointUrl', 'outputTemplate', 'enabled', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(toolId);
+      }
+    }
+  }
+}

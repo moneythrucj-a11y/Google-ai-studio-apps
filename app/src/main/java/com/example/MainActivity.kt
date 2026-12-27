@@ -30,8 +30,11 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -41,10 +44,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.firebase.configureAppCheck
 import com.example.ui.screens.AgentScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ModelsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ToolsScreen
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import com.example.ui.theme.LocalForgeTheme
 import com.example.ui.viewmodel.AgentViewModel
 import com.example.ui.viewmodel.ModelsViewModel
@@ -66,13 +74,40 @@ enum class AppDestination(
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    configureAppCheck(this, intent)
     enableEdgeToEdge()
     setContent {
-      val settingsViewModel: SettingsViewModel = viewModel()
-      val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+      var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+      DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+          currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+      }
 
-      LocalForgeTheme(themeMode = settings.themeMode) {
-        LocalForgeApp(settingsViewModel = settingsViewModel)
+      if (currentUser == null) {
+        LocalForgeTheme {
+          AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        }
+      } else {
+        val uid = currentUser!!.uid
+        key(uid) {
+          val settingsViewModel: SettingsViewModel = viewModel(key = "settings_$uid")
+          val agentViewModel: AgentViewModel = viewModel(key = "agent_$uid")
+          val modelsViewModel: ModelsViewModel = viewModel(key = "models_$uid")
+          val toolsViewModel: ToolsViewModel = viewModel(key = "tools_$uid")
+          val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+
+          LocalForgeTheme(themeMode = settings.themeMode) {
+            LocalForgeApp(
+              settingsViewModel = settingsViewModel,
+              agentViewModel = agentViewModel,
+              modelsViewModel = modelsViewModel,
+              toolsViewModel = toolsViewModel,
+            )
+          }
+        }
       }
     }
   }
@@ -81,9 +116,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LocalForgeApp(
   settingsViewModel: SettingsViewModel,
-  agentViewModel: AgentViewModel = viewModel(),
-  modelsViewModel: ModelsViewModel = viewModel(),
-  toolsViewModel: ToolsViewModel = viewModel(),
+  agentViewModel: AgentViewModel,
+  modelsViewModel: ModelsViewModel,
+  toolsViewModel: ToolsViewModel,
 ) {
   var currentDest by rememberSaveable { mutableStateOf(AppDestination.AGENT) }
 

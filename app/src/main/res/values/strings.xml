@@ -28,4 +28,13 @@
     <string name="cd_tool_blueprint">Technical blueprint of interconnected tool-calling nodes</string>
     <string name="cd_refresh_hub">Refresh Hugging Face models</string>
     <string name="cd_close">Close</string>
+    <string name="cd_attach_image">Attach photo</string>
+    <string name="cd_attached_image">Selected photo preview</string>
+    <string name="cd_remove_image">Remove photo</string>
+    <string name="cd_voice_input">Voice dictation</string>
+    <string name="cd_speak_message">Listen to message</string>
+    <string name="cd_stop_speaking">Stop audio playback</string>
+    <string name="cd_regenerate">Retry prompt</string>
+    <string name="cd_share_message">Share text</string>
+    <string name="cd_share_session">Export conversation</string>
 </resources>

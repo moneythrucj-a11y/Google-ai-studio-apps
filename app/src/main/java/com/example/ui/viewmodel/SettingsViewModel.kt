@@ -11,7 +11,10 @@ import com.example.data.local.ToolExecutionLogEntity
 import com.example.engine.CloudConnectionResult
 import com.example.engine.CloudProvider
 import com.example.engine.ExecutionMode
+import com.example.firebase.CloudSyncSummary
 import com.example.ui.theme.ThemeMode
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +30,9 @@ data class SettingsUiState(
   val tokenCheckResult: HfTokenCheckResult? = null,
   val isTestingCloud: Boolean = false,
   val cloudCheckResult: CloudConnectionResult? = null,
+  val isSyncing: Boolean = false,
+  val syncSummary: CloudSyncSummary? = null,
+  val syncError: String? = null,
   val modelsDirPath: String = "",
   val usedModelBytes: Long = 0L,
   val freeStorageBytes: Long = 0L,
@@ -39,6 +45,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
   private val preferences = container.preferences
   private val hfRepo = container.hfRepository
   private val cloudClient = container.cloudClient
+  private val geminiClient = container.geminiClient
+  private val cloudSync = container.cloudSync
+  private val database = container.database
   private val toolLogDao = container.database.toolLogDao()
   private val downloadManager = container.downloadManager
   private val engineManager = container.engineManager
@@ -57,6 +66,39 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     )
   )
   val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+
+  init {
+    viewModelScope.launch {
+      Firebase.auth.currentUser?.let { user ->
+        cloudSync.upsertUserProfile(user)
+      }
+    }
+  }
+
+  fun syncWithCloud() {
+    if (_uiState.value.isSyncing) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSyncing = true, syncError = null) }
+      cloudSync.syncAllWithLocal(database)
+        .onSuccess { summary ->
+          _uiState.update {
+            it.copy(
+              isSyncing = false,
+              syncSummary = summary,
+              feedback = "Synced ${summary.sessionsSynced} sessions, ${summary.notesSynced} notes, and ${summary.toolsSynced} custom tools.",
+            )
+          }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isSyncing = false,
+              syncError = err.localizedMessage ?: "Cloud sync failed.",
+            )
+          }
+        }
+    }
+  }
 
   fun refreshStorage() {
     _uiState.update {
@@ -112,7 +154,11 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
   fun testCloudConnection(provider: CloudProvider, baseUrl: String, apiKey: String) {
     viewModelScope.launch {
       _uiState.update { it.copy(isTestingCloud = true, cloudCheckResult = null) }
-      val result = cloudClient.testConnectionAndListModels(provider, baseUrl, apiKey)
+      val result = if (provider == CloudProvider.GEMINI_FIREBASE) {
+        geminiClient.testConnection(settings.value.cloudModelId)
+      } else {
+        cloudClient.testConnectionAndListModels(provider, baseUrl, apiKey)
+      }
       _uiState.update { it.copy(isTestingCloud = false, cloudCheckResult = result) }
     }
   }

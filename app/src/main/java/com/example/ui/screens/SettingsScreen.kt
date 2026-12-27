@@ -22,10 +22,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Key
@@ -63,6 +66,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,17 +76,21 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.hf.Formatters
 import com.example.data.local.HarnessSettings
 import com.example.engine.CloudProvider
 import com.example.engine.ExecutionMode
+import com.example.firebase.signOutGoogle
 import com.example.ui.components.CodeBlockCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.SettingsViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,6 +99,9 @@ fun SettingsScreen(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
+  val currentUser = remember { Firebase.auth.currentUser }
   val settings by viewModel.settings.collectAsStateWithLifecycle()
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val logs by viewModel.logs.collectAsStateWithLifecycle()
@@ -242,6 +253,71 @@ fun SettingsScreen(
         }
       }
 
+      // Account & Cloud Sync Card
+      item {
+        SettingsCard(title = "Account & Cloud Sync", icon = Icons.Default.AccountCircle) {
+          Text(
+            text = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Google Account",
+            style = MaterialTheme.typography.titleSmall,
+          )
+          if (!currentUser?.email.isNullOrBlank()) {
+            Text(
+              text = currentUser?.email.orEmpty(),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Spacer(modifier = Modifier.height(6.dp))
+          Text(
+            text = uiState.syncSummary?.let { s ->
+              "Last sync: ${s.sessionsSynced} sessions • ${s.messagesSynced} messages • ${s.notesSynced} notes • ${s.toolsSynced} custom tools"
+            } ?: "Sync agent sessions, Story Bible notes, and custom tools across devices in Cloud Firestore.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          uiState.syncError?.let { err ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Icon(
+                Icons.Default.Error,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+          }
+          Spacer(modifier = Modifier.height(10.dp))
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+              onClick = { viewModel.syncWithCloud() },
+              enabled = !uiState.isSyncing,
+              modifier = Modifier.testTag("settings_sync_now_button"),
+            ) {
+              if (uiState.isSyncing) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(16.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.onPrimary,
+                )
+              } else {
+                Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+              }
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(if (uiState.isSyncing) "Syncing..." else "Sync Now")
+            }
+            OutlinedButton(
+              onClick = { signOutGoogle(credentialManager, scope) },
+              modifier = Modifier.testTag("settings_sign_out_button"),
+            ) {
+              Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Sign Out")
+            }
+          }
+        }
+      }
+
       // Hybrid & Free Cloud API Card
       item {
         SettingsCard(title = "Hybrid & Free Cloud APIs", icon = Icons.Default.Cloud) {
@@ -278,7 +354,7 @@ fun SettingsScreen(
           }
 
           Spacer(modifier = Modifier.height(10.dp))
-          Text("Free Cloud Provider", style = MaterialTheme.typography.labelLarge)
+          Text("Cloud Provider", style = MaterialTheme.typography.labelLarge)
           Spacer(modifier = Modifier.height(6.dp))
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(CloudProvider.entries) { provider ->
@@ -313,50 +389,95 @@ fun SettingsScreen(
             }
           }
 
-          Spacer(modifier = Modifier.height(10.dp))
-          OutlinedTextField(
-            value = cloudKeyDraft,
-            onValueChange = { cloudKeyDraft = it },
-            label = {
-              Text(
-                if (settings.cloudProvider == CloudProvider.HUGGINGFACE_ROUTER) {
-                  "HF Token (shared with Hub auth)"
-                } else {
-                  "${settings.cloudProvider.displayName} API Key"
-                }
-              )
-            },
-            singleLine = true,
-            visualTransformation = if (showCloudKey) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-              IconButton(onClick = { showCloudKey = !showCloudKey }) {
+          if (settings.cloudProvider == CloudProvider.GEMINI_FIREBASE) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
                 Icon(
-                  if (showCloudKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                  contentDescription = "Toggle API key visibility",
+                  Icons.Default.CheckCircle,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.tertiary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  "No API key required — secured by Firebase App Check. Auto-failover: gemini-4-hydrogen → gemini-3.5-flash-lite.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurface,
                 )
               }
-            },
-            modifier = Modifier.fillMaxWidth().testTag("settings_cloud_key_input"),
-          )
-          Spacer(modifier = Modifier.height(8.dp))
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            }
+            Spacer(modifier = Modifier.height(8.dp))
             Button(
-              onClick = { viewModel.saveCloudApiKey(settings.cloudProvider, cloudKeyDraft) },
-              modifier = Modifier.testTag("settings_cloud_save_key_button"),
-            ) { Text("Save Key") }
-            OutlinedButton(
               onClick = {
-                viewModel.saveCloudApiKey(settings.cloudProvider, cloudKeyDraft)
-                viewModel.testCloudConnection(settings.cloudProvider, customUrlDraft, cloudKeyDraft)
+                viewModel.testCloudConnection(settings.cloudProvider, "", "")
               },
               enabled = !uiState.isTestingCloud,
               modifier = Modifier.testTag("settings_cloud_test_button"),
             ) {
               if (uiState.isTestingCloud) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(
+                  modifier = Modifier.size(16.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.onPrimary,
+                )
                 Spacer(modifier = Modifier.width(6.dp))
               }
-              Text("Test & Fetch Models")
+              Text("Test Gemini")
+            }
+          } else {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+              value = cloudKeyDraft,
+              onValueChange = { cloudKeyDraft = it },
+              label = {
+                Text(
+                  if (settings.cloudProvider == CloudProvider.HUGGINGFACE_ROUTER) {
+                    "HF Token (shared with Hub auth)"
+                  } else {
+                    "${settings.cloudProvider.displayName} API Key"
+                  }
+                )
+              },
+              singleLine = true,
+              visualTransformation = if (showCloudKey) VisualTransformation.None else PasswordVisualTransformation(),
+              trailingIcon = {
+                IconButton(onClick = { showCloudKey = !showCloudKey }) {
+                  Icon(
+                    if (showCloudKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    contentDescription = "Toggle API key visibility",
+                  )
+                }
+              },
+              modifier = Modifier.fillMaxWidth().testTag("settings_cloud_key_input"),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Button(
+                onClick = { viewModel.saveCloudApiKey(settings.cloudProvider, cloudKeyDraft) },
+                modifier = Modifier.testTag("settings_cloud_save_key_button"),
+              ) { Text("Save Key") }
+              OutlinedButton(
+                onClick = {
+                  viewModel.saveCloudApiKey(settings.cloudProvider, cloudKeyDraft)
+                  viewModel.testCloudConnection(settings.cloudProvider, customUrlDraft, cloudKeyDraft)
+                },
+                enabled = !uiState.isTestingCloud,
+                modifier = Modifier.testTag("settings_cloud_test_button"),
+              ) {
+                if (uiState.isTestingCloud) {
+                  CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                  Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text("Test & Fetch Models")
+              }
             }
           }
 
@@ -404,7 +525,11 @@ fun SettingsScreen(
           }
           Spacer(modifier = Modifier.height(4.dp))
           Text(
-            "Keys are stored strictly on-device in DataStore and sent only via HTTPS to the selected provider.",
+            if (settings.cloudProvider == CloudProvider.GEMINI_FIREBASE) {
+              "Gemini requests are authenticated via Firebase App Check and require no client-side API key."
+            } else {
+              "Keys are stored strictly on-device in DataStore and sent only via HTTPS to the selected provider."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )

@@ -15,28 +15,50 @@ object ToolCallParser {
     """(\{\s*"name"\s*:\s*"[^"]+"\s*,\s*"(?:arguments|parameters|args)"\s*:\s*\{[\s\S]*?\}\s*\})""",
   )
 
-  fun buildSystemPrompt(basePrompt: String, enabledTools: List<ToolDefinition>): String {
-    if (enabledTools.isEmpty()) return basePrompt
-    val schemaLines = enabledTools.joinToString("\n") { "- ${it.toSchemaJson()}" }
+  fun buildSystemPrompt(
+    basePrompt: String,
+    enabledTools: List<ToolDefinition>,
+    memoryContext: String = "",
+    planContext: String = "",
+  ): String {
     return buildString {
       appendLine(basePrompt.trim())
-      appendLine()
-      appendLine("Available local tools (${enabledTools.size}):")
-      appendLine(schemaLines)
-      appendLine()
-      appendLine("Tool calling protocol:")
-      appendLine("1. To call a tool, output ONLY a tag like:")
-      appendLine("<tool_call>{\"name\":\"tool_name\",\"arguments\":{\"key\":\"value\"}}</tool_call>")
-      appendLine("2. After the harness replies with <tool_result>{...}</tool_result>, either call another tool or write your final concise answer.")
-      appendLine("3. Never fabricate tool results.")
+      if (memoryContext.isNotBlank()) {
+        appendLine()
+        appendLine("Relevant saved memory from user notes/history:")
+        appendLine(memoryContext.trim())
+      }
+      if (planContext.isNotBlank()) {
+        appendLine()
+        appendLine("Active execution plan:")
+        appendLine(planContext.trim())
+      }
+      if (enabledTools.isNotEmpty()) {
+        val schemaLines = enabledTools.joinToString("\n") { "- ${it.toSchemaJson()}" }
+        appendLine()
+        appendLine("Available local tools (${enabledTools.size}):")
+        appendLine(schemaLines)
+        appendLine()
+        appendLine("Tool calling protocol:")
+        appendLine("1. To call a tool, output tag(s) like:")
+        appendLine("<tool_call>{\"name\":\"tool_name\",\"arguments\":{\"key\":\"value\"}}</tool_call>")
+        appendLine("2. You may emit multiple <tool_call> tags in one turn when tools are independent.")
+        appendLine("3. After receiving <tool_result>{...}</tool_result>, either call more tools, self-correct if an error JSON includes required_parameters, or write your final clear answer.")
+        appendLine("4. Never fabricate tool results or claim an action succeeded unless a tool returned success.")
+      }
     }.trim()
   }
 
   fun parseFirstToolCall(modelOutput: String, allowedNames: Set<String>): ParsedToolCall? {
+    return parseAllToolCalls(modelOutput, allowedNames).firstOrNull()
+  }
+
+  fun parseAllToolCalls(modelOutput: String, allowedNames: Set<String>): List<ParsedToolCall> {
     val matchers = listOf(xmlToolCallRegex, fencedToolCallRegex, bareJsonRegex)
     for (regex in matchers) {
-      val matches = regex.findAll(modelOutput)
-      for (match in matches) {
+      val collected = mutableListOf<ParsedToolCall>()
+      val seen = mutableSetOf<String>()
+      for (match in regex.findAll(modelOutput)) {
         val candidateJson = match.groupValues[1].trim()
         val parsed = runCatching {
           val obj = JSONObject(candidateJson)
@@ -61,10 +83,16 @@ object ToolCallParser {
             rawBlock = match.value,
           )
         }.getOrNull()
-        if (parsed != null) return parsed
+        if (parsed != null) {
+          val dedupeKey = "${parsed.name}::${parsed.argumentsJson}"
+          if (seen.add(dedupeKey)) {
+            collected.add(parsed)
+          }
+        }
       }
+      if (collected.isNotEmpty()) return collected
     }
-    return null
+    return emptyList()
   }
 
   fun stripThinkingAndToolTags(text: String): String {

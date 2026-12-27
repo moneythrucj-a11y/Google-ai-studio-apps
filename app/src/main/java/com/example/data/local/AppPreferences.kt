@@ -33,8 +33,8 @@ data class HarnessSettings(
   val activeModelId: String = "",
   // Hybrid & Free Cloud API options
   val executionMode: ExecutionMode = ExecutionMode.HYBRID,
-  val cloudProvider: CloudProvider = CloudProvider.OPENROUTER,
-  val cloudModelId: String = CloudProvider.OPENROUTER.defaultModel,
+  val cloudProvider: CloudProvider = CloudProvider.GEMINI_FIREBASE,
+  val cloudModelId: String = CloudProvider.GEMINI_FIREBASE.defaultModel,
   val customCloudBaseUrl: String = CloudProvider.CUSTOM_OPENAI.baseUrl,
   val openRouterApiKey: String = "",
   val groqApiKey: String = "",
@@ -42,6 +42,7 @@ data class HarnessSettings(
   val fallbackToCloudOnError: Boolean = true,
 ) {
   fun activeCloudApiKey(): String = when (cloudProvider) {
+    CloudProvider.GEMINI_FIREBASE -> ""
     CloudProvider.OPENROUTER -> openRouterApiKey
     CloudProvider.GROQ -> groqApiKey
     CloudProvider.HUGGINGFACE_ROUTER -> hfToken
@@ -49,10 +50,10 @@ data class HarnessSettings(
   }
 
   fun isCloudConfigured(): Boolean {
-    return if (cloudProvider.requiresKey) {
-      activeCloudApiKey().isNotBlank()
-    } else {
-      customCloudBaseUrl.startsWith("https://")
+    return when {
+      cloudProvider == CloudProvider.GEMINI_FIREBASE -> true
+      cloudProvider.requiresKey -> activeCloudApiKey().isNotBlank()
+      else -> customCloudBaseUrl.startsWith("https://")
     }
   }
 
@@ -90,8 +91,8 @@ class AppPreferencesRepository(private val context: Context) {
 
   val settingsFlow: Flow<HarnessSettings> = context.localForgeDataStore.data.map { prefs ->
     val provider = runCatching {
-      CloudProvider.valueOf(prefs[Keys.CLOUD_PROVIDER] ?: CloudProvider.OPENROUTER.name)
-    }.getOrDefault(CloudProvider.OPENROUTER)
+      CloudProvider.valueOf(prefs[Keys.CLOUD_PROVIDER] ?: CloudProvider.GEMINI_FIREBASE.name)
+    }.getOrDefault(CloudProvider.GEMINI_FIREBASE)
 
     HarnessSettings(
       defaultBackend = prefs[Keys.BACKEND] ?: "CPU",
@@ -180,6 +181,7 @@ class AppPreferencesRepository(private val context: Context) {
     val trimmed = key.trim()
     context.localForgeDataStore.edit {
       when (provider) {
+        CloudProvider.GEMINI_FIREBASE -> Unit
         CloudProvider.OPENROUTER -> it[Keys.OPENROUTER_API_KEY] = trimmed
         CloudProvider.GROQ -> it[Keys.GROQ_API_KEY] = trimmed
         CloudProvider.HUGGINGFACE_ROUTER -> it[Keys.HF_TOKEN] = trimmed

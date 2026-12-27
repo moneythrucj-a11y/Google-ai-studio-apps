@@ -36,6 +36,9 @@ interface AgentChatDao {
   @Query("SELECT * FROM agent_sessions ORDER BY updatedAt DESC")
   fun observeSessions(): Flow<List<AgentSessionEntity>>
 
+  @Query("SELECT * FROM agent_sessions ORDER BY updatedAt DESC")
+  suspend fun getAllSessions(): List<AgentSessionEntity>
+
   @Query("SELECT * FROM agent_sessions WHERE id = :id LIMIT 1")
   suspend fun getSession(id: String): AgentSessionEntity?
 

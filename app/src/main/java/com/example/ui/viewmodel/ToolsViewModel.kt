@@ -35,6 +35,7 @@ class ToolsViewModel(app: Application) : AndroidViewModel(app) {
   private val toolRegistryDao = container.database.toolRegistryDao()
   private val noteDao = container.database.localNoteDao()
   private val toolExecutor = container.toolExecutor
+  private val cloudSync = container.cloudSync
 
   val tools: StateFlow<List<ToolDefinition>> = toolExecutor.observeAllTools()
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -51,7 +52,9 @@ class ToolsViewModel(app: Application) : AndroidViewModel(app) {
         toolRegistryDao.setToolToggle(ToolToggleEntity(tool.name, !tool.isEnabled))
       } else {
         val current = toolRegistryDao.getCustomTools().find { it.name == tool.name } ?: return@launch
-        toolRegistryDao.updateCustomTool(current.copy(isEnabled = !current.isEnabled))
+        val updated = current.copy(isEnabled = !current.isEnabled)
+        toolRegistryDao.updateCustomTool(updated)
+        cloudSync.pushCustomTool(updated)
       }
     }
   }
@@ -118,18 +121,18 @@ class ToolsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     viewModelScope.launch {
-      toolRegistryDao.upsertCustomTool(
-        CustomToolEntity(
-          name = cleanName,
-          description = description.trim(),
-          category = category.ifBlank { "Custom" },
-          parametersJson = ToolJsonCodec.encodeParams(params.filter { it.name.isNotBlank() }),
-          executionMode = executionMode,
-          endpointUrl = endpointUrl.trim(),
-          outputTemplate = outputTemplate.trim(),
-          isEnabled = true,
-        )
+      val entity = CustomToolEntity(
+        name = cleanName,
+        description = description.trim(),
+        category = category.ifBlank { "Custom" },
+        parametersJson = ToolJsonCodec.encodeParams(params.filter { it.name.isNotBlank() }),
+        executionMode = executionMode,
+        endpointUrl = endpointUrl.trim(),
+        outputTemplate = outputTemplate.trim(),
+        isEnabled = true,
       )
+      toolRegistryDao.upsertCustomTool(entity)
+      cloudSync.pushCustomTool(entity)
       _sandboxState.update {
         it.copy(
           showCreateDialog = false,
@@ -144,6 +147,7 @@ class ToolsViewModel(app: Application) : AndroidViewModel(app) {
   fun deleteCustomTool(name: String) {
     viewModelScope.launch {
       toolRegistryDao.deleteCustomTool(name)
+      cloudSync.deleteCustomTool(name)
       _sandboxState.update { it.copy(feedback = "Deleted tool '$name'.") }
     }
   }
@@ -157,7 +161,10 @@ class ToolsViewModel(app: Application) : AndroidViewModel(app) {
   }
 
   fun deleteNote(id: Long) {
-    viewModelScope.launch { noteDao.deleteById(id) }
+    viewModelScope.launch {
+      noteDao.deleteById(id)
+      cloudSync.deleteNote(id)
+    }
   }
 
   fun clearFeedback() {
